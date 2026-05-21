@@ -1,0 +1,83 @@
+# agent_core.py
+import os
+from langchain_community.document_loaders import PyPDFLoader
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langchain_community.vectorstores import Chroma
+from langchain_openai import OpenAIEmbeddings, ChatOpenAI
+from langchain.chains import RetrievalQA
+from dotenv import load_dotenv
+
+load_dotenv()
+
+class FinancialAnalystAgent:
+    def __init__(self):
+        """初始化 Agent 环境"""
+        self.llm = ChatOpenAI(model="gpt-4-turbo-preview", temperature=0.3)
+        self.embeddings = OpenAIEmbeddings()
+        self.vectorstore = None
+
+    def ingest_documents(self, folder_path):
+        """
+        核心步骤1：文档加载与向量化
+        解决痛点：非结构化 PDF 数据难以被计算机直接理解
+        """
+        print(f"正在扫描文件夹: {folder_path} ...")
+        docs = []
+        # 模拟加载多个研报
+        for file in os.listdir(folder_path):
+            if file.endswith(".pdf"):
+                loader = PyPDFLoader(os.path.join(folder_path, file))
+                docs.extend(loader.load())
+
+        # 切片处理，保证上下文窗口不溢出
+        text_splitter = RecursiveCharacterTextSplitter(
+            chunk_size=1000, chunk_overlap=200
+        )
+        splits = text_splitter.split_documents(docs)
+
+        # 存入向量数据库
+        self.vectorstore = Chroma.from_documents(
+            documents=splits, embedding=self.embeddings
+        )
+        print(f"知识库构建完成，共索引 {len(splits)} 个文档块。")
+
+    def analyze_industry(self, query):
+        """
+        核心步骤2：基于 CoT 的深度分析
+        解决痛点：跨文档的信息对齐与事实核查
+        """
+        if not self.vectorstore:
+            return "请先加载文档！"
+
+        # 构建一个复杂的 Prompt，强制模型进行思维链推理
+        template = """
+        你是一个资深的金融分析师。请根据以下检索到的上下文内容回答用户的问题。
+        回答必须包含以下结构：
+        1. 核心观点摘要
+        2. 关键数据支撑（必须引用具体数字）
+        3. 风险提示
+
+        上下文内容:
+        {context}
+
+        用户问题: {question}
+        """
+
+        qa_chain = RetrievalQA.from_chain_type(
+            llm=self.llm,
+            chain_type="stuff",
+            retriever=self.vectorstore.as_retriever(search_kwargs={"k": 5}), # 检索 Top 5 相关片段
+            return_source_documents=True,
+        )
+
+        # 实际调用时通常需要自定义 prompt，这里简化演示
+        result = qa_chain.invoke({"query": query})
+        return result['result']
+
+if __name__ == "__main__":
+    # 简单的测试入口
+    agent = FinancialAnalystAgent()
+    # 假设当前目录下有个 data 文件夹放 PDF
+    # agent.ingest_documents("./data")
+    # print(agent.analyze_industry("对比一下宁德时代和比亚迪在2024年的电池成本优势"))
+    pass
